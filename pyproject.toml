@@ -19,7 +19,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tigo"
 version = "0.1.0"
-dependencies = ["typer"]
+dependencies = ["typer", "questionary"]
 
 [project.scripts]
 tigo = "tigo.commands:app"

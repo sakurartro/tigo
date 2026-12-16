@@ -1,5 +1,6 @@
 from pathlib import Path
 
+
 def get_root_files(root: str | Path) -> list[str] | None:
     path = Path(root)
     if path.is_dir():
