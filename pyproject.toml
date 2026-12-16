@@ -1,0 +1,25 @@
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "src"
+files = ["src"]
+explicit_package_bases = true
+
+
+[[tool.mypy.overrides]]
+module = [
+    "some_untyped_library.*",
+]
+ignore_missing_imports = true
+
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tigo"
+version = "0.1.0"
+dependencies = ["typer"]
+
+[project.scripts]
+tigo = "tigo.commands:app"
