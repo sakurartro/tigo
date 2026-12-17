@@ -22,4 +22,4 @@ version = "0.1.0"
 dependencies = ["typer", "questionary"]
 
 [project.scripts]
-tigo = "tigo.commands:app"
+tigo = "tigo.main:app"
