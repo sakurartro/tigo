@@ -1,32 +1,23 @@
 from dataclasses import dataclass
+from typing import NamedTuple
 from pathlib import Path
 from datetime import datetime
 
 
 @dataclass
-class Folder:
-    folder_path: Path
+class Item:
+    item_path: Path
     exp_date: datetime
-    items: list[Path]
-
-
-@dataclass
-class Folders:
-    folders: list[Folder]
-
+    items_inside: list[Path] | None = None
 
 @dataclass
-class File:
-    file_path: Path
-    exp_date: datetime
-
-
-@dataclass
-class Files:
-    files: list[File]
-
+class Match:
+    path: Path
+    line_num: int
+    text: str
 
 @dataclass
-class Items:
-    files: Files
-    folders: Folders
+class Failed:
+    item: Item
+    num_matches: int
+    matches: list[Match]

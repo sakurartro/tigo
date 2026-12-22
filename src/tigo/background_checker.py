@@ -1,5 +1,6 @@
 from pathlib import Path
-from tigo.type_names import Items, File, Files, Folder, Folders
+from tigo.type_names import Item, Failed
+from tigo.file_checker import notification_on_fail, find_matches
 from datetime import datetime
 import signal
 import time
@@ -12,19 +13,22 @@ class Daemon:
 
     def check_items(self):
         items = db.list_scheduled_items()
-        items = items.files.files + items.folders.folders
+        failed: list[Failed] = []
         now = datetime.now()
         for item in items:
             if now > item.exp_date:
-                if isinstance(item, Folder):
-                    db.remove_item_from_folders(item.folder_path)
-                    command = ["rm", "-rf", item.folder_path]
-                    subprocess.run(command, check=False)
-
-                elif isinstance(item, File):
-                    db.remove_item_from_files(item.file_path)
-                    command = ["rm", "-rf", item.file_path]
-                    subprocess.run(command, check=False)
+                matches = find_matches("/home/sakurartro/projects", str(item.item_path.stem))
+                if matches:
+                        failed.append(Failed(
+                            item=item,
+                            num_matches=len(matches),
+                            matches=matches
+                        )
+                    )
+                else:
+                    db.remove_item(item.item_path)
+                    subprocess.run(["rm", "-rf", item.item_path], cwd=item.item_path.parent, check=False)
+        db.insert_blocked_items_into_db(failed)
 
 daemon = Daemon()
 db = Database()
