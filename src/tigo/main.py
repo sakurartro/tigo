@@ -1,5 +1,6 @@
 import typer
-from tigo.commands.add_command import add_schedule_app, status_app
+from tigo.commands.add_command import add_schedule_app
+from tigo.commands.status_command import status_app
 
 
 app = typer.Typer()
