@@ -1,16 +1,19 @@
-import typer
+import argparse
 from tigo.commands.add_command import add_schedule_app
 from tigo.commands.status_command import status_app
 
 
-app = typer.Typer()
-app.add_typer(add_schedule_app, name="add")
-app.add_typer(status_app, name="status")
+def app() -> None:
+    parser = argparse.ArgumentParser(description="Tigo")
+    commands = parser.add_subparsers(dest="command")
+    add_schedule_app(commands.add_parser("add", help="add files to remove on schedule"))
+    status_app(commands.add_parser("status", help="status of the app"))
 
+    args = parser.parse_args()
+    if args.command is None:
+        parser.error("Missing command.")
+    args.run(args)
 
-@app.callback()
-def main():
-    """Tigo"""
 
 if __name__ == "__main__":
     app()

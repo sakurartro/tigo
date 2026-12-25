@@ -12,6 +12,11 @@ class Daemon:
         pass
 
     def check_items(self):
+        global db
+        if db is None:
+            database = Database()
+            database.init_db()
+            db = database
         items = db.list_scheduled_items()
         failed: list[Failed] = []
         now = datetime.now()
@@ -31,8 +36,7 @@ class Daemon:
         db.insert_blocked_items_into_db(failed)
 
 daemon = Daemon()
-db = Database()
-db.init_db()
+db: Database | None = None
 
 
 running = True
