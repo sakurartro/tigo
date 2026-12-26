@@ -3,3 +3,8 @@ __pycache__/
 *.db
 *.sqlite3
 *.egg-info/
+
+
+# Added by cargo
+
+/target
