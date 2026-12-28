@@ -52,6 +52,18 @@ impl Database {
         rows.collect()
     }
 
+    pub fn get_item(&self, path: &Path) -> Result<Item> {
+        let mut stmt = self.conn.prepare(
+            "SELECT item_path, exp_date, items_inside FROM items_to_expire WHERE item_path = ?",
+        )?;
+        stmt.query_row([path_as_text(path)?], |x| {
+            Ok(Item {
+                path: PathBuf::from(x.get::<_, String>(0)?),
+                exp_date: x.get(1)?,
+                items_inside: read_items_inside(x)?,
+            })
+        })
+    }
     pub fn list_blocked_items(&self) -> Result<Vec<Failed>> {
         let mut stmt = self.conn.prepare(
             "SELECT item_path, exp_date, items_inside, num_matches, matches FROM blocked_items",
@@ -156,6 +168,22 @@ impl Database {
 
         tx.commit()
     }
+}
+
+pub fn block_item(
+    db: &mut Database,
+    path: &Path,
+    num_matches: i64,
+    matches: Vec<Match>,
+) -> Result<()> {
+    let failed = Failed {
+        item: db.get_item(path)?,
+        num_matches: num_matches,
+        matches: matches,
+    };
+    db.insert_blocked_items_into_db(&vec![failed])?;
+    db.remove_item(path)?;
+    Ok(())
 }
 
 fn read_items_inside(row: &rusqlite::Row<'_>) -> Result<Option<Vec<PathBuf>>> {
@@ -503,5 +531,38 @@ mod tests {
 
         assert_eq!(items_db.len(), failed.len());
         assert_eq!(failed, items_db);
+    }
+
+    #[test]
+    fn test_blocking() {
+        let mut db = Database::new(Path::new(":memory:")).unwrap();
+        db.init_db().unwrap();
+        let item = Item {
+            path: PathBuf::from("test.txt"),
+            exp_date: chrono::Utc::now(),
+            items_inside: None,
+        };
+        db.insert_items_into_db(&[item]).unwrap();
+        block_item(
+            &mut db,
+            &Path::new("test.txt"),
+            1,
+            vec![Match {
+                path: PathBuf::from("test2.txt"),
+                line_num: 100,
+                text: String::from("LOL"),
+            }],
+        )
+        .unwrap();
+
+        let blocked_items: Vec<Failed> = db.list_blocked_items().unwrap();
+        let items: Vec<Item> = db.list_scheduled_items().unwrap();
+
+        assert_eq!(items.len(), 0);
+        assert_eq!(blocked_items.len(), 1);
+        assert_eq!(blocked_items[0].num_matches, 1);
+        assert_eq!(blocked_items[0].matches[0].line_num, 100);
+        assert_eq!(blocked_items[0].matches[0].path, PathBuf::from("test2.txt"));
+        assert_eq!(blocked_items[0].matches[0].text, String::from("LOL"));
     }
 }

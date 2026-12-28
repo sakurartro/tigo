@@ -132,3 +132,26 @@ pub(crate) fn run(args: AddArgs, db: &mut Database) -> Result<()> {
 
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_add_date() -> Result<()> {
+        let mut db = Database::new(Path::new(":memory:")).unwrap();
+        db.init_db().unwrap();
+        run(
+            AddArgs {
+                target: "LICENSE".to_owned(),
+                date: Some("2029-12-12 12:12".to_owned()),
+            },
+            &mut db,
+        )?;
+        let items = db.list_scheduled_items().unwrap();
+        assert_eq!(PathBuf::from("LICENSE"), items[0].path);
+        assert_eq!(parse_datetime("2029-12-12 12:12")?, items[0].exp_date);
+
+        Ok(())
+    }
+}

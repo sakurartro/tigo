@@ -6,6 +6,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use database::Database;
 use std::path::Path;
+mod file_checker;
 
 #[derive(Parser)]
 #[command(name = "tigo")]
