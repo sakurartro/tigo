@@ -6,6 +6,7 @@ use anyhow::Result;
 use clap::{Parser, Subcommand};
 use database::Database;
 use std::path::Path;
+mod background_checker;
 mod file_checker;
 
 #[derive(Parser)]
@@ -18,6 +19,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     Add(add::AddArgs),
+    Run,
 }
 
 fn main() -> Result<()> {
@@ -26,6 +28,7 @@ fn main() -> Result<()> {
     let mut db = Database::new(&path)?;
     match cli.command {
         Commands::Add(args) => add::run(args, &mut db)?,
+        Commands::Run => background_checker::run()?,
     }
 
     Ok(())

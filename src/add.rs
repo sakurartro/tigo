@@ -65,7 +65,7 @@ fn cwd_interactive_mode(db: &mut Database, cwd: &Path) -> Result<()> {
             };
 
             Ok(Item {
-                path: x,
+                path: std::path::absolute(&x)?,
                 exp_date: datetime,
                 items_inside: items_inside,
             })
@@ -108,7 +108,7 @@ pub(crate) fn run(args: AddArgs, db: &mut Database) -> Result<()> {
     };
 
     let item = Item {
-        path: PathBuf::from(target.clone()),
+        path: std::path::absolute(&target)?,
         exp_date: datetime,
         items_inside: if PathBuf::from(target.clone()).is_dir() {
             Some(get_root_items(&Path::new(&target))?)

@@ -52,6 +52,22 @@ impl Database {
         rows.collect()
     }
 
+    pub fn get_expired(&self) -> Result<Vec<Item>> {
+        let now = chrono::Utc::now();
+        let mut stmt = self.conn.prepare(
+            "SELECT item_path, exp_date, items_inside FROM items_to_expire WHERE exp_date <= ?",
+        )?;
+        let rows = stmt.query_map(params![now], |row| {
+            Ok(Item {
+                path: PathBuf::from(row.get::<_, String>(0)?),
+                exp_date: row.get(1)?,
+                items_inside: read_items_inside(row)?,
+            })
+        })?;
+
+        rows.collect()
+    }
+
     pub fn get_item(&self, path: &Path) -> Result<Item> {
         let mut stmt = self.conn.prepare(
             "SELECT item_path, exp_date, items_inside FROM items_to_expire WHERE item_path = ?",
@@ -168,22 +184,6 @@ impl Database {
 
         tx.commit()
     }
-}
-
-pub fn block_item(
-    db: &mut Database,
-    path: &Path,
-    num_matches: i64,
-    matches: Vec<Match>,
-) -> Result<()> {
-    let failed = Failed {
-        item: db.get_item(path)?,
-        num_matches: num_matches,
-        matches: matches,
-    };
-    db.insert_blocked_items_into_db(&vec![failed])?;
-    db.remove_item(path)?;
-    Ok(())
 }
 
 fn read_items_inside(row: &rusqlite::Row<'_>) -> Result<Option<Vec<PathBuf>>> {
@@ -534,35 +534,27 @@ mod tests {
     }
 
     #[test]
-    fn test_blocking() {
+    fn test_getting_blocked() {
+        use chrono::{TimeDelta, Utc};
+
         let mut db = Database::new(Path::new(":memory:")).unwrap();
         db.init_db().unwrap();
+        let now = Utc::now();
         let item = Item {
             path: PathBuf::from("test.txt"),
-            exp_date: chrono::Utc::now(),
+            exp_date: now + TimeDelta::days(1),
             items_inside: None,
         };
-        db.insert_items_into_db(&[item]).unwrap();
-        block_item(
-            &mut db,
-            &Path::new("test.txt"),
-            1,
-            vec![Match {
-                path: PathBuf::from("test2.txt"),
-                line_num: 100,
-                text: String::from("LOL"),
-            }],
-        )
-        .unwrap();
-
-        let blocked_items: Vec<Failed> = db.list_blocked_items().unwrap();
-        let items: Vec<Item> = db.list_scheduled_items().unwrap();
-
-        assert_eq!(items.len(), 0);
-        assert_eq!(blocked_items.len(), 1);
-        assert_eq!(blocked_items[0].num_matches, 1);
-        assert_eq!(blocked_items[0].matches[0].line_num, 100);
-        assert_eq!(blocked_items[0].matches[0].path, PathBuf::from("test2.txt"));
-        assert_eq!(blocked_items[0].matches[0].text, String::from("LOL"));
+        let exp_item = Item {
+            path: PathBuf::from("exp.txt"),
+            exp_date: now - TimeDelta::days(67),
+            items_inside: None,
+        };
+        db.insert_items_into_db(&[item, exp_item]).unwrap();
+        let total_items = db.list_scheduled_items().unwrap();
+        let exp_items = db.get_expired().unwrap();
+        assert_eq!(total_items.len(), 2);
+        assert_eq!(exp_items.len(), 1);
+        assert_eq!(exp_items[0].path, Path::new("exp.txt"));
     }
 }
