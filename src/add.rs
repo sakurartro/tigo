@@ -5,6 +5,7 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use clap::Args;
 use cliclack::{input, multiselect};
 use std::env;
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -136,22 +137,70 @@ pub(crate) fn run(args: AddArgs, db: &mut Database) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use tempfile::tempdir_in;
 
     #[test]
     fn test_add_date() -> Result<()> {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
         db.init_db().unwrap();
+        let cwd = env::current_dir()?;
+        let target = cwd.join("linux/LICENSE");
         run(
             AddArgs {
-                target: "LICENSE".to_owned(),
+                target: target.to_string_lossy().into_owned(),
                 date: Some("2029-12-12 12:12".to_owned()),
             },
             &mut db,
         )?;
         let items = db.list_scheduled_items().unwrap();
-        assert_eq!(PathBuf::from("LICENSE"), items[0].path);
+        assert_eq!(target, items[0].path);
         assert_eq!(parse_datetime("2029-12-12 12:12")?, items[0].exp_date);
 
         Ok(())
+    }
+
+    #[test]
+    fn test_relative_path() -> Result<()> {
+        let mut db = Database::new(Path::new(":memory:")).unwrap();
+        db.init_db().unwrap();
+        let temp = tempdir_in(".")?;
+        let root = temp.path();
+        fs::write(root.join("item1"), "item1");
+        fs::write(root.join("item2"), "item2");
+        run(
+            AddArgs {
+                target: root.file_name().unwrap().to_string_lossy().into_owned(),
+                date: Some("2028-12-12 12:12".to_owned()),
+            },
+            &mut db,
+        )?;
+        let items = db.list_scheduled_items().unwrap();
+        assert!(items[0].items_inside.as_ref().unwrap()[0].is_absolute());
+        assert!(items[0].items_inside.as_ref().unwrap()[1].is_absolute());
+
+        Ok(())
+    }
+
+    #[test]
+    fn test_wrong_date() {
+        let mut db = Database::new(Path::new(":memory:")).unwrap();
+        db.init_db().unwrap();
+        let result = run(
+            AddArgs {
+                target: "/home/torvalds/linux/README".to_owned(),
+                date: Some("does anybody read this???".to_owned()),
+            },
+            &mut db,
+        );
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_parse_datetime() {
+        let date1 = "2026-12-12 12:12";
+        let date2 = "i love charli xcx";
+        assert!(parse_datetime(date1).is_ok());
+        assert!(parse_datetime(date2).is_err());
     }
 }

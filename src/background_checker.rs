@@ -2,13 +2,10 @@ use crate::database::Database;
 use crate::file_checker::find_matches;
 use crate::types::{Failed, Item, Match};
 use anyhow::Result;
-use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-pub fn run() -> Result<()> {
-    let mut db = Database::new(Path::new("/home/sakurartro/.local/share/tigo/main.db"))?;
-    db.init_db()?;
+pub fn run(db: &mut Database) -> Result<()> {
     loop {
         let expired = db.get_expired()?;
         if expired.len() > 0 {

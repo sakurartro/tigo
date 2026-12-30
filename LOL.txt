@@ -1,2 +1,0 @@
-
-/home/sakurartro/projects/tigo-rust/nvim.log

@@ -131,14 +131,13 @@ mod tests {
     use std::env;
     use std::fs;
     use std::io;
+    use tempfile::tempdir;
     #[test]
     fn test_rg_search() -> Result<()> {
-        fs::create_dir_all("LOL_rg")?;
-        fs::write("LOL_rg/xd.txt", "ferris is cool!\n")?;
-        let root = env::current_dir()?.join("LOL_rg");
+        let temp = tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("xd.txt"), "ferris is cool!\n")?;
         let matches = check_using_rg(&root, "ferris")?;
-        fs::remove_file(&root.join("xd.txt"));
-        fs::remove_dir_all(&root);
         assert_eq!(matches[0].path, root.join("xd.txt"));
         assert_eq!(matches[0].line_num, 1);
         assert_eq!(matches[0].text, "ferris is cool!");
@@ -146,9 +145,9 @@ mod tests {
     }
     #[test]
     fn test_grep_search() -> Result<()> {
-        fs::create_dir_all("LOL_grep");
-        fs::write("LOL_grep/test.txt", "pls star this repo\n")?;
-        let root = env::current_dir()?.join("LOL_grep");
+        let temp = tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("test.txt"), "pls star this repo\n")?;
         let matches = check_using_grep(&root, "star")?;
         fs::remove_file(&root.join("test.txt"));
         fs::remove_dir_all(&root);
@@ -161,9 +160,9 @@ mod tests {
 
     #[test]
     fn test_search() -> Result<()> {
-        fs::create_dir_all("LOL_basic");
-        fs::write("LOL_basic/ferris.txt", "lmao\n")?;
-        let root = env::current_dir()?.join("LOL_basic");
+        let temp = tempdir()?;
+        let root = temp.path();
+        fs::write(root.join("ferris.txt"), "lmao\n")?;
         let matches = find_matches(&root, "lmao")?;
         fs::remove_file(&root.join("ferris.txt"));
         fs::remove_dir_all(&root);
