@@ -1,0 +1,11 @@
+[Unit]
+Description=Tigo background checker
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/tigo run
+Restart=on-failure
+RestartSec=2s
+
+[Install]
+WantedBy=default.target
