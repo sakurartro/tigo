@@ -132,6 +132,9 @@ mod tests {
     use tempfile::tempdir;
     #[test]
     fn test_rg_search() -> Result<()> {
+        if !check_rg() {
+            return Ok(());
+        }
         let temp = tempdir()?;
         let root = temp.path();
         fs::write(root.join("xd.txt"), "ferris is cool!\n")?;
@@ -143,6 +146,9 @@ mod tests {
     }
     #[test]
     fn test_grep_search() -> Result<()> {
+        if !check_grep() {
+            return Ok(());
+        }
         let temp = tempdir()?;
         let root = temp.path();
         fs::write(root.join("test.txt"), "pls star this repo\n")?;
