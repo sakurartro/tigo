@@ -68,18 +68,6 @@ impl Database {
         rows.collect()
     }
 
-    pub fn get_item(&self, path: &Path) -> Result<Item> {
-        let mut stmt = self.conn.prepare(
-            "SELECT item_path, exp_date, items_inside FROM items_to_expire WHERE item_path = ?",
-        )?;
-        stmt.query_row([path_as_text(path)?], |x| {
-            Ok(Item {
-                path: PathBuf::from(x.get::<_, String>(0)?),
-                exp_date: x.get(1)?,
-                items_inside: read_items_inside(x)?,
-            })
-        })
-    }
     pub fn list_blocked_items(&self) -> Result<Vec<Failed>> {
         let mut stmt = self.conn.prepare(
             "SELECT item_path, exp_date, items_inside, num_matches, matches FROM blocked_items",
@@ -115,7 +103,7 @@ impl Database {
 
         Ok(())
     }
-
+    #[allow(dead_code)]
     pub fn remove_blocked_item(&self, path: &Path) -> Result<()> {
         self.conn.execute(
             "DELETE FROM blocked_items WHERE item_path = ?",
@@ -225,7 +213,7 @@ mod tests {
 
         let item = Item {
             path: path.clone(),
-            exp_date: exp_date.clone(),
+            exp_date,
             items_inside: items_inside.clone(),
         };
 
@@ -249,7 +237,7 @@ mod tests {
 
         let item = Item {
             path: path.clone(),
-            exp_date: exp_date.clone(),
+            exp_date,
             items_inside: items_inside.clone(),
         };
 
@@ -265,7 +253,8 @@ mod tests {
             matches: vec![matched.clone()],
         };
 
-        db.insert_blocked_items_into_db(&[failed.clone()]).unwrap();
+        db.insert_blocked_items_into_db(std::slice::from_ref(&failed))
+            .unwrap();
 
         let items = db.list_blocked_items().unwrap();
 
@@ -303,7 +292,7 @@ mod tests {
 
         let item = Item {
             path: path.clone(),
-            exp_date: exp_date.clone(),
+            exp_date,
             items_inside: items_inside.clone(),
         };
 
@@ -319,7 +308,8 @@ mod tests {
             matches: vec![matched.clone()],
         };
 
-        db.insert_blocked_items_into_db(&[failed.clone()]).unwrap();
+        db.insert_blocked_items_into_db(std::slice::from_ref(&failed))
+            .unwrap();
 
         let items = db.list_blocked_items().unwrap();
 
@@ -366,7 +356,7 @@ mod tests {
         };
 
         let failed = Failed {
-            item: item,
+            item,
             num_matches: 1,
             matches: vec![matched.clone()],
         };
@@ -418,7 +408,7 @@ mod tests {
         let past = chrono::Utc::now();
         let item = Item {
             path: PathBuf::from("folder"),
-            exp_date: past.clone(),
+            exp_date: past,
             items_inside: Some(paths.clone()),
         };
 
@@ -429,7 +419,7 @@ mod tests {
         };
 
         let failed = Failed {
-            item: item,
+            item,
             num_matches: 1,
             matches: vec![matched],
         };
@@ -444,7 +434,7 @@ mod tests {
 
         let item = Item {
             path: PathBuf::from("folder"),
-            exp_date: future.clone(),
+            exp_date: future,
             items_inside: Some(paths.clone()),
         };
 
@@ -455,7 +445,7 @@ mod tests {
         };
 
         let failed = Failed {
-            item: item,
+            item,
             num_matches: 1,
             matches: vec![matched],
         };

@@ -5,8 +5,6 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use clap::Args;
 use cliclack::{input, multiselect};
 use std::env;
-use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 #[derive(Args)]
@@ -33,7 +31,7 @@ fn ask_datetime() -> Result<DateTime<Utc>> {
             }
         })
         .interact()?;
-    Ok(parse_datetime(&raw_date)?)
+    parse_datetime(&raw_date)
 }
 
 fn cwd_interactive_mode(db: &mut Database, cwd: &Path) -> Result<()> {
@@ -49,7 +47,7 @@ fn cwd_interactive_mode(db: &mut Database, cwd: &Path) -> Result<()> {
         })
         .collect();
     if options.is_empty() {
-        cliclack::outro_cancel("There are no elements in current working directory");
+        let _ = cliclack::outro_cancel("There are no elements in current working directory");
         return Ok(());
     }
     let selected: Vec<PathBuf> = multiselect("Choose items").items(&options).interact()?;
@@ -68,7 +66,7 @@ fn cwd_interactive_mode(db: &mut Database, cwd: &Path) -> Result<()> {
             Ok(Item {
                 path: std::path::absolute(&x)?,
                 exp_date: datetime,
-                items_inside: items_inside,
+                items_inside,
             })
         })
         .collect();
@@ -112,13 +110,13 @@ pub(crate) fn run(args: AddArgs, db: &mut Database) -> Result<()> {
         path: std::path::absolute(&target)?,
         exp_date: datetime,
         items_inside: if PathBuf::from(target.clone()).is_dir() {
-            Some(get_root_items(&Path::new(&target))?)
+            Some(get_root_items(Path::new(&target))?)
         } else {
             None
         },
     };
 
-    db.insert_items_into_db(&vec![item.clone()])?;
+    db.insert_items_into_db(std::slice::from_ref(&item))?;
     let inside_str = match item.items_inside {
         None => "None".to_string(),
         Some(list) => format!("{:?}", list), // или list.join(", "), если внутри String
@@ -166,8 +164,8 @@ mod tests {
         db.init_db().unwrap();
         let temp = tempdir_in(".")?;
         let root = temp.path();
-        fs::write(root.join("item1"), "item1");
-        fs::write(root.join("item2"), "item2");
+        let _ = fs::write(root.join("item1"), "item1");
+        let _ = fs::write(root.join("item2"), "item2");
         run(
             AddArgs {
                 target: root.file_name().unwrap().to_string_lossy().into_owned(),

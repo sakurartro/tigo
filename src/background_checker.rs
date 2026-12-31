@@ -1,6 +1,6 @@
 use crate::database::Database;
 use crate::file_checker::find_matches;
-use crate::types::{Failed, Item, Match};
+use crate::types::Failed;
 use anyhow::Result;
 use std::thread;
 use std::time::Duration;
@@ -8,7 +8,7 @@ use std::time::Duration;
 pub fn run(db: &mut Database) -> Result<()> {
     loop {
         let expired = db.get_expired()?;
-        if expired.len() > 0 {
+        if !expired.is_empty() {
             for item in expired {
                 let parent = item
                     .path
@@ -23,15 +23,13 @@ pub fn run(db: &mut Database) -> Result<()> {
                     let failed_item = Failed {
                         item: item.clone(),
                         num_matches: matches.len() as i64,
-                        matches: matches,
+                        matches,
                     };
-                    db.insert_blocked_items_into_db(&[failed_item]);
-                    db.remove_item(&item.path);
+                    let _ = db.insert_blocked_items_into_db(&[failed_item]);
+                    let _ = db.remove_item(&item.path);
                 }
             }
         }
         thread::sleep(Duration::from_secs(1));
     }
-
-    Ok(())
 }
