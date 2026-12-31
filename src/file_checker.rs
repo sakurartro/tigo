@@ -69,7 +69,7 @@ fn check_using_rg(root: &Path, query: &str) -> Result<Vec<Match>> {
         };
         let _match = Match {
             path: PathBuf::from(path),
-            line_num: line_num,
+            line_num,
             text: String::from(text),
         };
         matches.push(_match);
@@ -107,7 +107,7 @@ fn check_using_grep(root: &Path, query: &str) -> Result<Vec<Match>> {
         };
         let _match = Match {
             path: PathBuf::from(path),
-            line_num: line_num,
+            line_num,
             text: String::from(text),
         };
         matches.push(_match);
@@ -117,27 +117,28 @@ fn check_using_grep(root: &Path, query: &str) -> Result<Vec<Match>> {
 
 pub fn find_matches(root: &Path, query: &str) -> Result<Vec<Match>> {
     if check_rg() {
-        return check_using_rg(root, query);
+        check_using_rg(root, query)
     } else if check_grep() {
-        return check_using_grep(root, query);
+        check_using_grep(root, query)
     } else {
-        return Err(anyhow::anyhow!("ripgrep and grep not found!"));
+        Err(anyhow::anyhow!("ripgrep and grep not found!"))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::env;
     use std::fs;
-    use std::io;
     use tempfile::tempdir;
     #[test]
     fn test_rg_search() -> Result<()> {
+        if !check_rg() {
+            return Ok(());
+        }
         let temp = tempdir()?;
         let root = temp.path();
         fs::write(root.join("xd.txt"), "ferris is cool!\n")?;
-        let matches = check_using_rg(&root, "ferris")?;
+        let matches = check_using_rg(root, "ferris")?;
         assert_eq!(matches[0].path, root.join("xd.txt"));
         assert_eq!(matches[0].line_num, 1);
         assert_eq!(matches[0].text, "ferris is cool!");
@@ -145,12 +146,15 @@ mod tests {
     }
     #[test]
     fn test_grep_search() -> Result<()> {
+        if !check_grep() {
+            return Ok(());
+        }
         let temp = tempdir()?;
         let root = temp.path();
         fs::write(root.join("test.txt"), "pls star this repo\n")?;
-        let matches = check_using_grep(&root, "star")?;
-        fs::remove_file(&root.join("test.txt"));
-        fs::remove_dir_all(&root);
+        let matches = check_using_grep(root, "star")?;
+        let _ = fs::remove_file(root.join("test.txt"));
+        let _ = fs::remove_dir_all(root);
         assert_eq!(matches[0].path, root.join("test.txt"));
         assert_eq!(matches[0].line_num, 1);
         assert_eq!(matches[0].text, "pls star this repo");
@@ -163,9 +167,9 @@ mod tests {
         let temp = tempdir()?;
         let root = temp.path();
         fs::write(root.join("ferris.txt"), "lmao\n")?;
-        let matches = find_matches(&root, "lmao")?;
-        fs::remove_file(&root.join("ferris.txt"));
-        fs::remove_dir_all(&root);
+        let matches = find_matches(root, "lmao")?;
+        let _ = fs::remove_file(root.join("ferris.txt"));
+        let _ = fs::remove_dir_all(root);
         assert_eq!(matches[0].path, root.join("ferris.txt"));
         assert_eq!(matches[0].line_num, 1);
         assert_eq!(matches[0].text, "lmao");

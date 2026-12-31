@@ -3,7 +3,7 @@ use anyhow::Result;
 use clap::Args;
 use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::{Command, Stdio};
 
 #[derive(Args)]
@@ -35,7 +35,7 @@ fn status_short(db: &mut Database) -> Result<String> {
         db.list_scheduled_items()?.len(),
         db.list_blocked_items()?.len()
     );
-    Ok(String::from(status_str))
+    Ok(status_str)
 }
 
 fn status_full(db: &mut Database) -> Result<String> {
@@ -95,6 +95,7 @@ mod tests {
 
     use super::*;
     use std::fs;
+    use std::path::PathBuf;
     use tempfile::tempdir;
 
     #[test]
@@ -145,8 +146,8 @@ mod tests {
             items_inside: None,
         };
 
-        db.insert_items_into_db(&[item1, item2]);
-        db.insert_blocked_items_into_db(&[item_blocked]);
+        let _ = db.insert_items_into_db(&[item1, item2]);
+        let _ = db.insert_blocked_items_into_db(&[item_blocked]);
         let status = "Scheduled: 2\n\x1b[31mBlocked: 1\x1b[0m";
 
         assert_eq!(status_short(&mut db)?, String::from(status));
