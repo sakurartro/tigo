@@ -14,12 +14,12 @@ pub fn run(db: &mut Database) -> Result<()> {
             for item in expired {
                 let root = get_root(&item.path, &cfg);
                 if root.is_err() {
-                    let _ = db.insert_blocked_items_into_db(&[Failed {
+                    db.insert_blocked_items_into_db(&[Failed {
                         item: item.clone(),
                         num_matches: 0,
                         matches: Vec::new(),
                     }])?;
-                    let _ = db.remove_item(&item.path)?;
+                    db.remove_item(&item.path)?;
                     continue;
                 }
                 let root = root?;
@@ -35,8 +35,8 @@ pub fn run(db: &mut Database) -> Result<()> {
                         num_matches: matches.len() as i64,
                         matches,
                     };
-                    let _ = db.insert_blocked_items_into_db(&[failed_item])?;
-                    let _ = db.remove_item(&item.path)?;
+                    db.insert_blocked_items_into_db(&[failed_item])?;
+                    db.remove_item(&item.path)?;
                 }
             }
         }
