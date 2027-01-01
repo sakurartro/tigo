@@ -1,6 +1,6 @@
 use crate::config::{SearchRoot, Settings};
 use crate::types::Match;
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -25,14 +25,20 @@ fn get_root_git(path: &Path) -> Option<PathBuf> {
 }
 
 pub fn get_root(path: &Path, cfg: &Settings) -> Result<PathBuf> {
-    match &cfg.search {
-        SearchRoot::Parent => {
-            let path = path.parent().context("I dont have parent dir")?;
-            Ok(path.to_path_buf())
-        }
-        SearchRoot::Git => get_root_git(path).context("I dont have git repo"),
-        SearchRoot::Directory { path } => Ok(path.clone()),
-    }
+    let root = match &cfg.search {
+        SearchRoot::Parent => path
+            .parent()
+            .context("I dont have parent dir")?
+            .to_path_buf(),
+        SearchRoot::Git => get_root_git(path).context("I dont have git repo")?,
+        SearchRoot::Directory { path } => path.clone(),
+    };
+    ensure!(
+        root.is_dir(),
+        "Search path is not a directory: {}",
+        root.display()
+    );
+    Ok(root)
 }
 
 fn check_rg() -> bool {
@@ -146,6 +152,8 @@ pub fn find_matches(root: &Path, query: &str) -> Result<Vec<Match>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::load_config;
+    use confy::store_path;
     use std::fs;
     use tempfile::tempdir;
     #[test]
@@ -192,6 +200,72 @@ mod tests {
         assert_eq!(matches[0].line_num, 1);
         assert_eq!(matches[0].text, "lmao");
 
+        Ok(())
+    }
+
+    #[test]
+    fn test_get_root_git() -> Result<()> {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        let config_path = temp.path().join("settings.toml");
+        let mut cfg = load_config(Some(&config_path)).unwrap();
+        //git
+        cfg.search = SearchRoot::Git;
+        store_path(&config_path, &cfg).unwrap();
+        fs::create_dir_all(root.join("test_git")).unwrap();
+        fs::create_dir_all(root.join("test_git/.git")).unwrap();
+        fs::create_dir_all(root.join("test_git/LOL")).unwrap();
+        fs::write(root.join("test_git/LOL/hi.txt"), "HI").unwrap();
+        assert_eq!(
+            root.join("test_git"),
+            get_root(
+                &root.join("test_git/LOL/hi.txt"),
+                &load_config(Some(&config_path)).unwrap()
+            )?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_get_root_parent() -> Result<()> {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        let config_path = root.join("settings.toml");
+        let mut cfg = load_config(Some(&config_path)).unwrap();
+        cfg.search = SearchRoot::Parent;
+        store_path(&config_path, &cfg).unwrap();
+        fs::create_dir_all(root.join("test1")).unwrap();
+        fs::create_dir_all(root.join("test1/test2")).unwrap();
+        fs::write(root.join("test1/test2/HI.txt"), "Ayesha Nicole Smith HI!").unwrap();
+        assert_eq!(
+            root.join("test1/test2"),
+            get_root(
+                &root.join("test1/test2/HI.txt"),
+                &load_config(Some(&config_path)).unwrap()
+            )?
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn test_get_root_dir() -> Result<()> {
+        let temp = tempdir().unwrap();
+        let root = temp.path();
+        let config_path = root.join("settings.toml");
+        let mut cfg = load_config(Some(&config_path)).unwrap();
+        cfg.search = SearchRoot::Directory {
+            path: root.join("check/"),
+        };
+        store_path(&config_path, &cfg).unwrap();
+        fs::write(root.join("hi.txt"), "HI").unwrap();
+        fs::create_dir_all(root.join("check")).unwrap();
+        assert_eq!(
+            root.join("check"),
+            get_root(
+                &root.join("hi.txt"),
+                &load_config(Some(&config_path)).unwrap()
+            )?
+        );
         Ok(())
     }
 }

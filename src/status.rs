@@ -46,6 +46,13 @@ fn status_full(db: &mut Database) -> Result<String> {
     let mut status = status_short(db)?;
     let failed = db.list_blocked_items()?;
     for item in failed {
+        if item.num_matches == 0 {
+            status.push_str(&format!(
+                "\n{}: unable to determine search root",
+                item.item.path.display()
+            ));
+            continue;
+        }
         status.push_str(&format!(
             "\n{}:{}",
             item.item.path.display(),

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -37,11 +37,6 @@ pub(crate) fn load_config(path: Option<&Path>) -> Result<Settings> {
 
     if let SearchRoot::Directory { path } = &mut cfg.search {
         *path = resolve_tilde(path)?;
-        ensure!(
-            path.is_dir(),
-            "Search path is not a directory: {}",
-            path.display()
-        );
     }
     Ok(cfg)
 }
