@@ -9,3 +9,5 @@ nvim.log
 # Added by cargo
 
 /target
+
+/tigo_benchmark.py

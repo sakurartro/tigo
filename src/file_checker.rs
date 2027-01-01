@@ -1,5 +1,6 @@
+use crate::config::{SearchRoot, Settings};
 use crate::types::Match;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -16,6 +17,23 @@ const IGNORE_DIRS: &[&str] = &[
     "node_modules",
 ];
 const IGNORE_FILES: &[&str] = &["*.ignore", "*.log", "*.lock"];
+
+fn get_root_git(path: &Path) -> Option<PathBuf> {
+    path.ancestors()
+        .find(|dir| dir.join(".git").exists())
+        .map(Path::to_path_buf)
+}
+
+pub fn get_root(path: &Path, cfg: &Settings) -> Result<PathBuf> {
+    match &cfg.search {
+        SearchRoot::Parent => {
+            let path = path.parent().context("I dont have parent dir")?;
+            Ok(path.to_path_buf())
+        }
+        SearchRoot::Git => get_root_git(path).context("I dont have git repo"),
+        SearchRoot::Directory { path } => Ok(path.clone()),
+    }
+}
 
 fn check_rg() -> bool {
     Command::new("rg")

@@ -26,7 +26,11 @@ fn get_lines_nearby(path: &Path, line_num: i64, block_size: Option<i64>) -> Resu
         lines[index] = format!("\x1b[31m{}\x1b[0m", lines[index]);
     }
 
-    Ok(lines)
+    Ok(lines
+        .into_iter()
+        .enumerate()
+        .map(|(index, line)| format!("{}: {line}", skipped as usize + index + 1))
+        .collect())
 }
 
 fn status_short(db: &mut Database) -> Result<String> {
@@ -48,9 +52,11 @@ fn status_full(db: &mut Database) -> Result<String> {
             item.num_matches
         ));
         for match_block in item.matches {
-            let lines = get_lines_nearby(&item.item.path, match_block.line_num, None)?;
-            status.push('\n');
-            status.push_str(&lines.join("\n"));
+            status.push_str(&format!("\n  {}", match_block.path.display()));
+            for line in get_lines_nearby(&match_block.path, match_block.line_num, None)? {
+                status.push_str("\n    ");
+                status.push_str(&line);
+            }
         }
     }
 
@@ -111,10 +117,47 @@ mod tests {
         let lines = get_lines_nearby(&root.join("item1"), 6, Some(2))?;
         assert_eq!(
             lines,
-            vec!["line4", "line5", "\x1b[31mline6\x1b[0m", "line7", "line8"]
+            vec![
+                "4: line4",
+                "5: line5",
+                "6: \x1b[31mline6\x1b[0m",
+                "7: line7",
+                "8: line8"
+            ]
         );
         let lines = get_lines_nearby(&root.join("item2"), 6, Some(8))?;
         assert_eq!(Vec::<String>::new(), lines);
+        Ok(())
+    }
+
+    #[test]
+    fn test_status_full_indents_context() -> Result<()> {
+        let temp = tempdir()?;
+        let path = temp.path().join("match.txt");
+        fs::write(&path, "before\nmatch\nafter\n")?;
+        let mut db = Database::new(Path::new(":memory:"))?;
+        db.init_db()?;
+        db.insert_blocked_items_into_db(&[Failed {
+            item: Item {
+                path: PathBuf::from("blocked.txt"),
+                exp_date: chrono::Utc::now(),
+                items_inside: None,
+            },
+            num_matches: 1,
+            matches: vec![Match {
+                path: path.clone(),
+                line_num: 2,
+                text: String::from("match"),
+            }],
+        }])?;
+
+        assert_eq!(
+            status_full(&mut db)?,
+            format!(
+                "Scheduled: 0\n\x1b[31mBlocked: 1\x1b[0m\nblocked.txt:1\n  {}\n    1: before\n    2: \x1b[31mmatch\x1b[0m\n    3: after",
+                path.display()
+            )
+        );
         Ok(())
     }
 
