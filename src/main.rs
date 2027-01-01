@@ -8,6 +8,7 @@ use clap::{Parser, Subcommand};
 use database::Database;
 use std::{env, fs, path::PathBuf};
 mod background_checker;
+mod config;
 mod file_checker;
 mod service;
 
