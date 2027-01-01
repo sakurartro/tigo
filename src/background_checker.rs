@@ -18,8 +18,8 @@ pub fn run(db: &mut Database) -> Result<()> {
                         item: item.clone(),
                         num_matches: 0,
                         matches: Vec::new(),
-                    }]);
-                    let _ = db.remove_item(&item.path);
+                    }])?;
+                    let _ = db.remove_item(&item.path)?;
                     continue;
                 }
                 let root = root?;
@@ -35,8 +35,8 @@ pub fn run(db: &mut Database) -> Result<()> {
                         num_matches: matches.len() as i64,
                         matches,
                     };
-                    let _ = db.insert_blocked_items_into_db(&[failed_item]);
-                    let _ = db.remove_item(&item.path);
+                    let _ = db.insert_blocked_items_into_db(&[failed_item])?;
+                    let _ = db.remove_item(&item.path)?;
                 }
             }
         }
