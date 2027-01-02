@@ -12,65 +12,69 @@ pub(crate) struct StatusArgs {
     full: bool,
 }
 
-fn get_lines_nearby(path: &Path, line_num: i64, block_size: Option<i64>) -> Result<Vec<String>> {
-    let block_size = block_size.unwrap_or(5);
+fn read_context_lines(
+    path: &Path,
+    line_number: i64,
+    context_radius: Option<i64>,
+) -> Result<Vec<String>> {
+    let context_radius = context_radius.unwrap_or(5);
     let reader = BufReader::new(File::open(path)?);
-    let skipped = (line_num - 1 - block_size).max(0);
+    let skipped_lines = (line_number - 1 - context_radius).max(0);
     let mut lines = reader
         .lines()
-        .skip(skipped as usize)
-        .take((block_size * 2 + 1).max(0) as usize)
+        .skip(skipped_lines as usize)
+        .take((context_radius * 2 + 1).max(0) as usize)
         .collect::<std::io::Result<Vec<String>>>()?;
-    let index = (line_num - 1 - skipped) as usize;
-    if index < lines.len() {
-        lines[index] = format!("\x1b[31m{}\x1b[0m", lines[index]);
+    let highlight_index = (line_number - 1 - skipped_lines) as usize;
+    if highlight_index < lines.len() {
+        lines[highlight_index] = format!("\x1b[31m{}\x1b[0m", lines[highlight_index]);
     }
 
     Ok(lines
         .into_iter()
         .enumerate()
-        .map(|(index, line)| format!("{}: {line}", skipped as usize + index + 1))
+        .map(|(index, line)| format!("{}: {line}", skipped_lines as usize + index + 1))
         .collect())
 }
 
-fn status_short(db: &mut Database) -> Result<String> {
-    let status_str = format!(
+fn format_summary(db: &mut Database) -> Result<String> {
+    let summary = format!(
         "Scheduled: {}\n\x1b[31mBlocked: {}\x1b[0m",
-        db.list_scheduled_items()?.len(),
-        db.list_blocked_items()?.len()
+        db.list_scheduled()?.len(),
+        db.list_blocked()?.len()
     );
-    Ok(status_str)
+    Ok(summary)
 }
 
-fn status_full(db: &mut Database) -> Result<String> {
-    let mut status = status_short(db)?;
-    let failed = db.list_blocked_items()?;
-    for item in failed {
-        if item.num_matches == 0 {
-            status.push_str(&format!(
+fn format_full_report(db: &mut Database) -> Result<String> {
+    let mut report = format_summary(db)?;
+    let blocked_items = db.list_blocked()?;
+    for blocked_item in blocked_items {
+        if blocked_item.matches.is_empty() {
+            report.push_str(&format!(
                 "\n{}: unable to determine search root",
-                item.item.path.display()
+                blocked_item.item.path.display()
             ));
             continue;
         }
-        status.push_str(&format!(
+        report.push_str(&format!(
             "\n{}:{}",
-            item.item.path.display(),
-            item.num_matches
+            blocked_item.item.path.display(),
+            blocked_item.matches.len()
         ));
-        for match_block in item.matches {
-            status.push_str(&format!("\n  {}", match_block.path.display()));
-            for line in get_lines_nearby(&match_block.path, match_block.line_num, None)? {
-                status.push_str("\n    ");
-                status.push_str(&line);
+        for reference in blocked_item.matches {
+            report.push_str(&format!("\n  {}", reference.path.display()));
+            for line in read_context_lines(&reference.path, reference.line_number, None)? {
+                report.push_str("\n    ");
+                report.push_str(&line);
             }
         }
     }
 
-    Ok(status)
+    Ok(report)
 }
 
-fn check_less() -> bool {
+fn is_less_available() -> bool {
     Command::new("less")
         .arg("--version")
         .stdout(Stdio::null())
@@ -82,13 +86,13 @@ fn check_less() -> bool {
 pub(crate) fn run(args: StatusArgs, db: &mut Database) -> Result<()> {
     let StatusArgs { full } = args;
     if !full {
-        println!("{}", status_short(db)?);
+        println!("{}", format_summary(db)?);
         return Ok(());
     }
 
-    let report = status_full(db)?;
+    let report = format_full_report(db)?;
 
-    if !check_less() {
+    if !is_less_available() {
         println!("{}", report);
         return Ok(());
     }
@@ -104,7 +108,7 @@ pub(crate) fn run(args: StatusArgs, db: &mut Database) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use crate::types::{Failed, Item, Match};
+    use crate::types::{BlockedItem, ReferenceMatch, ScheduledItem};
 
     use super::*;
     use std::fs;
@@ -112,7 +116,7 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn test_lines_nearby() -> Result<()> {
+    fn reads_and_highlights_context_lines() -> Result<()> {
         let temp = tempdir()?;
         let root = temp.path();
         fs::write(
@@ -121,7 +125,7 @@ mod tests {
         )?;
         fs::write(root.join("item2"), "")?;
 
-        let lines = get_lines_nearby(&root.join("item1"), 6, Some(2))?;
+        let lines = read_context_lines(&root.join("item1"), 6, Some(2))?;
         assert_eq!(
             lines,
             vec![
@@ -132,34 +136,33 @@ mod tests {
                 "8: line8"
             ]
         );
-        let lines = get_lines_nearby(&root.join("item2"), 6, Some(8))?;
+        let lines = read_context_lines(&root.join("item2"), 6, Some(8))?;
         assert_eq!(Vec::<String>::new(), lines);
         Ok(())
     }
 
     #[test]
-    fn test_status_full_indents_context() -> Result<()> {
+    fn formats_indented_reference_context() -> Result<()> {
         let temp = tempdir()?;
         let path = temp.path().join("match.txt");
         fs::write(&path, "before\nmatch\nafter\n")?;
         let mut db = Database::new(Path::new(":memory:"))?;
-        db.init_db()?;
-        db.insert_blocked_items_into_db(&[Failed {
-            item: Item {
+        db.init()?;
+        db.upsert_blocked(&[BlockedItem {
+            item: ScheduledItem {
                 path: PathBuf::from("blocked.txt"),
-                exp_date: chrono::Utc::now(),
-                items_inside: None,
+                expires_at: chrono::Utc::now(),
+                children: None,
             },
-            num_matches: 1,
-            matches: vec![Match {
+            matches: vec![ReferenceMatch {
                 path: path.clone(),
-                line_num: 2,
+                line_number: 2,
                 text: String::from("match"),
             }],
         }])?;
 
         assert_eq!(
-            status_full(&mut db)?,
+            format_full_report(&mut db)?,
             format!(
                 "Scheduled: 0\n\x1b[31mBlocked: 1\x1b[0m\nblocked.txt:1\n  {}\n    1: before\n    2: \x1b[31mmatch\x1b[0m\n    3: after",
                 path.display()
@@ -169,38 +172,37 @@ mod tests {
     }
 
     #[test]
-    fn test_status_short() -> Result<()> {
+    fn formats_scheduled_and_blocked_counts() -> Result<()> {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
-        let item_blocked = Failed {
-            item: Item {
+        db.init().unwrap();
+        let item_blocked = BlockedItem {
+            item: ScheduledItem {
                 path: PathBuf::from("/home/sakurartro/codeforces/34B.cpp"),
-                exp_date: chrono::Utc::now() - chrono::TimeDelta::days(10),
-                items_inside: None,
+                expires_at: chrono::Utc::now() - chrono::TimeDelta::days(10),
+                children: None,
             },
-            num_matches: 1,
-            matches: vec![Match {
+            matches: vec![ReferenceMatch {
                 path: PathBuf::from("~/Downloads/w2.txt"),
-                line_num: 2,
+                line_number: 2,
                 text: String::from("www"),
             }],
         };
-        let item1 = Item {
+        let item1 = ScheduledItem {
             path: PathBuf::from("/home/sakurartro/README"),
-            exp_date: chrono::Utc::now() + chrono::TimeDelta::weeks(1),
-            items_inside: None,
+            expires_at: chrono::Utc::now() + chrono::TimeDelta::weeks(1),
+            children: None,
         };
-        let item2 = Item {
+        let item2 = ScheduledItem {
             path: PathBuf::from("/etc/security/access.conf"),
-            exp_date: chrono::Utc::now() + chrono::TimeDelta::weeks(50),
-            items_inside: None,
+            expires_at: chrono::Utc::now() + chrono::TimeDelta::weeks(50),
+            children: None,
         };
 
-        let _ = db.insert_items_into_db(&[item1, item2]);
-        let _ = db.insert_blocked_items_into_db(&[item_blocked]);
+        let _ = db.upsert_scheduled(&[item1, item2]);
+        let _ = db.upsert_blocked(&[item_blocked]);
         let status = "Scheduled: 2\n\x1b[31mBlocked: 1\x1b[0m";
 
-        assert_eq!(status_short(&mut db)?, String::from(status));
+        assert_eq!(format_summary(&mut db)?, String::from(status));
         Ok(())
     }
 }

@@ -1,5 +1,5 @@
-use crate::file_parsing::get_root_items;
-use crate::{database::Database, types::Item};
+use crate::filesystem::list_children;
+use crate::{database::Database, types::ScheduledItem};
 use anyhow::Result;
 use chrono::{DateTime, NaiveDateTime, Utc};
 use clap::Args;
@@ -14,36 +14,36 @@ pub(crate) struct AddArgs {
     date: Option<String>,
 }
 
-fn parse_datetime(input: &str) -> Result<DateTime<Utc>> {
-    let native = NaiveDateTime::parse_from_str(input, "%Y-%m-%d %H:%M")?;
-    Ok(native.and_utc())
+fn parse_expires_at(input: &str) -> Result<DateTime<Utc>> {
+    let naive_expires_at = NaiveDateTime::parse_from_str(input, "%Y-%m-%d %H:%M")?;
+    Ok(naive_expires_at.and_utc())
 }
 
-fn ask_datetime() -> Result<DateTime<Utc>> {
-    let raw_date: String = input("Type a date in Y-M-D H:M format, ex: 2026-12-12 12:12")
-        .validate(|val: &String| {
-            if val.is_empty() {
+fn prompt_expiration_date() -> Result<DateTime<Utc>> {
+    let date_input: String = input("Type a date in Y-M-D H:M format, ex: 2026-12-12 12:12")
+        .validate(|value: &String| {
+            if value.is_empty() {
                 Err("Date is required!")
-            } else if parse_datetime(val).is_err() {
+            } else if parse_expires_at(value).is_err() {
                 Err("Wrong format! Type a date in Y-M-D H:M format, ex: 2026-12-12 12:12")
             } else {
                 Ok(())
             }
         })
         .interact()?;
-    parse_datetime(&raw_date)
+    parse_expires_at(&date_input)
 }
 
-fn cwd_interactive_mode(db: &mut Database, cwd: &Path) -> Result<()> {
-    let options: Vec<(PathBuf, String, &str)> = get_root_items(cwd)?
+fn add_interactively(db: &mut Database, cwd: &Path) -> Result<()> {
+    let options: Vec<(PathBuf, String, &str)> = list_children(cwd)?
         .into_iter()
-        .map(|p| {
-            let label = p
+        .map(|path| {
+            let label = path
                 .file_name()
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            (p, label, "")
+            (path, label, "")
         })
         .collect();
     if options.is_empty() {
@@ -52,31 +52,31 @@ fn cwd_interactive_mode(db: &mut Database, cwd: &Path) -> Result<()> {
     }
     let selected: Vec<PathBuf> = multiselect("Choose items").items(&options).interact()?;
 
-    let datetime: DateTime<Utc> = ask_datetime()?;
+    let expires_at: DateTime<Utc> = prompt_expiration_date()?;
 
-    let items: Result<Vec<Item>> = selected
+    let items: Result<Vec<ScheduledItem>> = selected
         .into_iter()
-        .map(|x| {
-            let items_inside = if x.is_dir() {
-                Some(get_root_items(&x)?)
+        .map(|path| {
+            let children = if path.is_dir() {
+                Some(list_children(&path)?)
             } else {
                 None
             };
 
-            Ok(Item {
-                path: std::path::absolute(&x)?,
-                exp_date: datetime,
-                items_inside,
+            Ok(ScheduledItem {
+                path: std::path::absolute(&path)?,
+                expires_at,
+                children,
             })
         })
         .collect();
 
     let items = items?;
 
-    db.insert_items_into_db(&items)?;
+    db.upsert_scheduled(&items)?;
 
     for item in items {
-        let inside_str = match item.items_inside {
+        let children_display = match item.children {
             None => "None".to_string(),
             Some(list) => format!("{:?}", list), // или list.join(", "), если внутри String
         };
@@ -84,8 +84,8 @@ fn cwd_interactive_mode(db: &mut Database, cwd: &Path) -> Result<()> {
         println!(
             "Added:\npath: {}\nexp_date: {}\nitems_inside: {}",
             item.path.display(),
-            item.exp_date,
-            inside_str
+            item.expires_at,
+            children_display
         );
     }
 
@@ -96,28 +96,28 @@ pub(crate) fn run(args: AddArgs, db: &mut Database) -> Result<()> {
     let AddArgs { target, date } = args;
     if target == "." {
         let cwd = env::current_dir()?;
-        cwd_interactive_mode(db, &cwd)?;
+        add_interactively(db, &cwd)?;
         return Ok(());
     }
 
-    let datetime = if let Some(dt) = &date {
-        parse_datetime(dt)?
+    let expires_at = if let Some(date_input) = &date {
+        parse_expires_at(date_input)?
     } else {
-        ask_datetime()?
+        prompt_expiration_date()?
     };
 
-    let item = Item {
+    let item = ScheduledItem {
         path: std::path::absolute(&target)?,
-        exp_date: datetime,
-        items_inside: if PathBuf::from(target.clone()).is_dir() {
-            Some(get_root_items(Path::new(&target))?)
+        expires_at,
+        children: if PathBuf::from(target.clone()).is_dir() {
+            Some(list_children(Path::new(&target))?)
         } else {
             None
         },
     };
 
-    db.insert_items_into_db(std::slice::from_ref(&item))?;
-    let inside_str = match item.items_inside {
+    db.upsert_scheduled(std::slice::from_ref(&item))?;
+    let children_display = match item.children {
         None => "None".to_string(),
         Some(list) => format!("{:?}", list), // или list.join(", "), если внутри String
     };
@@ -125,8 +125,8 @@ pub(crate) fn run(args: AddArgs, db: &mut Database) -> Result<()> {
     println!(
         "Added:\npath: {}\nexp_date: {}\nitems_inside: {}",
         item.path.display(),
-        item.exp_date,
-        inside_str
+        item.expires_at,
+        children_display
     );
 
     Ok(())
@@ -139,9 +139,9 @@ mod tests {
     use tempfile::tempdir_in;
 
     #[test]
-    fn test_add_date() -> Result<()> {
+    fn adds_item_with_expiration_date() -> Result<()> {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
         let cwd = env::current_dir()?;
         let target = cwd.join("linux/LICENSE");
         run(
@@ -151,17 +151,17 @@ mod tests {
             },
             &mut db,
         )?;
-        let items = db.list_scheduled_items().unwrap();
+        let items = db.list_scheduled().unwrap();
         assert_eq!(target, items[0].path);
-        assert_eq!(parse_datetime("2029-12-12 12:12")?, items[0].exp_date);
+        assert_eq!(parse_expires_at("2029-12-12 12:12")?, items[0].expires_at);
 
         Ok(())
     }
 
     #[test]
-    fn test_relative_path() -> Result<()> {
+    fn stores_absolute_child_paths() -> Result<()> {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
         let temp = tempdir_in(".")?;
         let root = temp.path();
         let _ = fs::write(root.join("item1"), "item1");
@@ -173,20 +173,20 @@ mod tests {
             },
             &mut db,
         )?;
-        let items = db.list_scheduled_items().unwrap();
-        assert!(items[0].items_inside.as_ref().unwrap()[0].is_absolute());
-        assert!(items[0].items_inside.as_ref().unwrap()[1].is_absolute());
+        let items = db.list_scheduled().unwrap();
+        assert!(items[0].children.as_ref().unwrap()[0].is_absolute());
+        assert!(items[0].children.as_ref().unwrap()[1].is_absolute());
 
         Ok(())
     }
 
     #[test]
-    fn test_wrong_date() {
+    fn rejects_invalid_expiration_date() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
         let result = run(
             AddArgs {
-                target: "/home/torvalds/linux/README".to_owned(),
+                target: "/home/torvalueds/linux/README".to_owned(),
                 date: Some("does anybody read this???".to_owned()),
             },
             &mut db,
@@ -195,10 +195,10 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_datetime() {
+    fn parses_valid_and_rejects_invalid_datetime() {
         let date1 = "2026-12-12 12:12";
         let date2 = "i love charli xcx";
-        assert!(parse_datetime(date1).is_ok());
-        assert!(parse_datetime(date2).is_err());
+        assert!(parse_expires_at(date1).is_ok());
+        assert!(parse_expires_at(date2).is_err());
     }
 }

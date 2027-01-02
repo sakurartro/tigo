@@ -3,22 +3,21 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Item {
+pub struct ScheduledItem {
     pub path: PathBuf,
-    pub exp_date: DateTime<Utc>,
-    pub items_inside: Option<Vec<PathBuf>>,
+    pub expires_at: DateTime<Utc>,
+    pub children: Option<Vec<PathBuf>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Match {
+pub struct ReferenceMatch {
     pub path: PathBuf,
-    pub line_num: i64,
+    pub line_number: i64,
     pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub struct Failed {
-    pub item: Item,
-    pub num_matches: i64,
-    pub matches: Vec<Match>,
+pub struct BlockedItem {
+    pub item: ScheduledItem,
+    pub matches: Vec<ReferenceMatch>,
 }
