@@ -1,4 +1,4 @@
-use crate::types::{Failed, Item, Match};
+use crate::types::{BlockedItem, ReferenceMatch, ScheduledItem};
 use rusqlite::{Connection, Result, params};
 use std::path::{Path, PathBuf};
 
@@ -13,12 +13,12 @@ impl Database {
         })
     }
 
-    pub fn init_db(&self) -> Result<()> {
+    pub fn init(&self) -> Result<()> {
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS items_to_expire (
                 item_path TEXT NOT NULL PRIMARY KEY,
-                exp_date TEXT NOT NULL,
-                items_inside TEXT NULL
+                expires_at TEXT NOT NULL,
+                children TEXT NULL
             );",
             [],
         )?;
@@ -26,9 +26,8 @@ impl Database {
         self.conn.execute(
             "CREATE TABLE IF NOT EXISTS blocked_items (
                 item_path TEXT NOT NULL PRIMARY KEY,
-                exp_date TEXT NOT NULL,
-                items_inside TEXT NULL,
-                num_matches INTEGER NOT NULL,
+                expires_at TEXT NOT NULL,
+                children TEXT NULL,
                 matches TEXT NOT NULL
             );",
             [],
@@ -37,54 +36,53 @@ impl Database {
         Ok(())
     }
 
-    pub fn list_scheduled_items(&self) -> Result<Vec<Item>> {
+    pub fn list_scheduled(&self) -> Result<Vec<ScheduledItem>> {
         let mut stmt = self
             .conn
-            .prepare("SELECT item_path, exp_date, items_inside FROM items_to_expire;")?;
+            .prepare("SELECT item_path, expires_at, children FROM items_to_expire;")?;
         let rows = stmt.query_map([], |row| {
-            Ok(Item {
+            Ok(ScheduledItem {
                 path: PathBuf::from(row.get::<_, String>(0)?),
-                exp_date: row.get(1)?,
-                items_inside: read_items_inside(row)?,
+                expires_at: row.get(1)?,
+                children: read_children(row)?,
             })
         })?;
 
         rows.collect()
     }
 
-    pub fn get_expired(&self) -> Result<Vec<Item>> {
+    pub fn list_expired(&self) -> Result<Vec<ScheduledItem>> {
         let now = chrono::Utc::now();
         let mut stmt = self.conn.prepare(
-            "SELECT item_path, exp_date, items_inside FROM items_to_expire WHERE exp_date <= ?",
+            "SELECT item_path, expires_at, children FROM items_to_expire WHERE expires_at <= ?",
         )?;
         let rows = stmt.query_map(params![now], |row| {
-            Ok(Item {
+            Ok(ScheduledItem {
                 path: PathBuf::from(row.get::<_, String>(0)?),
-                exp_date: row.get(1)?,
-                items_inside: read_items_inside(row)?,
+                expires_at: row.get(1)?,
+                children: read_children(row)?,
             })
         })?;
 
         rows.collect()
     }
 
-    pub fn list_blocked_items(&self) -> Result<Vec<Failed>> {
-        let mut stmt = self.conn.prepare(
-            "SELECT item_path, exp_date, items_inside, num_matches, matches FROM blocked_items",
-        )?;
+    pub fn list_blocked(&self) -> Result<Vec<BlockedItem>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT item_path, expires_at, children, matches FROM blocked_items")?;
         let rows = stmt.query_map([], |row| {
-            let matches: String = row.get(4)?;
+            let matches: String = row.get(3)?;
 
-            Ok(Failed {
-                item: Item {
+            Ok(BlockedItem {
+                item: ScheduledItem {
                     path: PathBuf::from(row.get::<_, String>(0)?),
-                    exp_date: row.get(1)?,
-                    items_inside: read_items_inside(row)?,
+                    expires_at: row.get(1)?,
+                    children: read_children(row)?,
                 },
-                num_matches: row.get(3)?,
-                matches: serde_json::from_str::<Vec<Match>>(&matches).map_err(|err| {
+                matches: serde_json::from_str::<Vec<ReferenceMatch>>(&matches).map_err(|err| {
                     rusqlite::Error::FromSqlConversionFailure(
-                        4,
+                        3,
                         rusqlite::types::Type::Text,
                         Box::new(err),
                     )
@@ -95,7 +93,7 @@ impl Database {
         rows.collect()
     }
 
-    pub fn remove_item(&self, path: &Path) -> Result<()> {
+    pub fn remove_scheduled(&self, path: &Path) -> Result<()> {
         self.conn.execute(
             "DELETE FROM items_to_expire WHERE item_path = ?",
             params![path_as_text(path)?],
@@ -104,7 +102,7 @@ impl Database {
         Ok(())
     }
     #[allow(dead_code)]
-    pub fn remove_blocked_item(&self, path: &Path) -> Result<()> {
+    pub fn remove_blocked(&self, path: &Path) -> Result<()> {
         self.conn.execute(
             "DELETE FROM blocked_items WHERE item_path = ?",
             params![path_as_text(path)?],
@@ -113,22 +111,22 @@ impl Database {
         Ok(())
     }
 
-    pub fn insert_items_into_db(&mut self, data: &[Item]) -> Result<()> {
+    pub fn upsert_scheduled(&mut self, items: &[ScheduledItem]) -> Result<()> {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO items_to_expire (item_path, exp_date, items_inside)
-                VALUES (?, ?, ?) 
+                "INSERT INTO items_to_expire (item_path, expires_at, children)
+                VALUES (?, ?, ?)
                 ON CONFLICT (item_path) DO UPDATE SET
-                    exp_date = excluded.exp_date,
-                    items_inside = excluded.items_inside",
+                    expires_at = excluded.expires_at,
+                    children = excluded.children",
             )?;
 
-            for item in data {
+            for item in items {
                 stmt.execute(params![
                     path_as_text(&item.path)?,
-                    item.exp_date,
-                    item.items_inside
+                    item.expires_at,
+                    item.children
                         .as_ref()
                         .map(serde_json::to_string)
                         .transpose()
@@ -140,30 +138,28 @@ impl Database {
         tx.commit()
     }
 
-    pub fn insert_blocked_items_into_db(&mut self, data: &[Failed]) -> Result<()> {
+    pub fn upsert_blocked(&mut self, items: &[BlockedItem]) -> Result<()> {
         let tx = self.conn.transaction()?;
         {
             let mut stmt = tx.prepare(
-                "INSERT INTO blocked_items (item_path, exp_date, items_inside, num_matches, matches)
-                VALUES (?, ?, ?, ?, ?) 
+                "INSERT INTO blocked_items (item_path, expires_at, children, matches)
+                VALUES (?, ?, ?, ?)
                 ON CONFLICT (item_path) DO UPDATE SET
-                    exp_date = excluded.exp_date,
-                    items_inside = excluded.items_inside,
-                    num_matches = excluded.num_matches,
+                    expires_at = excluded.expires_at,
+                    children = excluded.children,
                     matches = excluded.matches",
             )?;
 
-            for item in data {
+            for item in items {
                 stmt.execute(params![
                     path_as_text(&item.item.path)?,
-                    item.item.exp_date,
+                    item.item.expires_at,
                     item.item
-                        .items_inside
+                        .children
                         .as_ref()
                         .map(serde_json::to_string)
                         .transpose()
                         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?,
-                    item.num_matches,
                     serde_json::to_string(&item.matches)
                         .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?
                 ])?;
@@ -174,7 +170,7 @@ impl Database {
     }
 }
 
-fn read_items_inside(row: &rusqlite::Row<'_>) -> Result<Option<Vec<PathBuf>>> {
+fn read_children(row: &rusqlite::Row<'_>) -> Result<Option<Vec<PathBuf>>> {
     row.get::<_, Option<String>>(2)?
         .map(|json| serde_json::from_str(&json))
         .transpose()
@@ -197,354 +193,345 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_init_db() {
+    fn initializes_database() {
         let db = Database::new(Path::new(":memory:")).unwrap();
-        assert!(db.init_db().is_ok());
+        assert!(db.init().is_ok());
     }
 
     #[test]
-    fn test_read_write() {
+    fn stores_scheduled_item() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
 
         let path = PathBuf::from("test.txt");
-        let exp_date = chrono::Utc::now();
-        let items_inside = None;
+        let expires_at = chrono::Utc::now();
+        let children = None;
 
-        let item = Item {
+        let item = ScheduledItem {
             path: path.clone(),
-            exp_date,
-            items_inside: items_inside.clone(),
+            expires_at,
+            children: children.clone(),
         };
 
-        db.insert_items_into_db(&[item]).unwrap();
+        db.upsert_scheduled(&[item]).unwrap();
 
-        let items_db = db.list_scheduled_items().unwrap();
+        let stored_items = db.list_scheduled().unwrap();
 
-        assert_eq!(items_db.len(), 1);
-        assert_eq!(items_db[0].path, path);
-        assert_eq!(items_db[0].exp_date, exp_date);
-        assert_eq!(items_db[0].items_inside, items_inside);
+        assert_eq!(stored_items.len(), 1);
+        assert_eq!(stored_items[0].path, path);
+        assert_eq!(stored_items[0].expires_at, expires_at);
+        assert_eq!(stored_items[0].children, children);
     }
 
     #[test]
-    fn test_blocked_read_write() {
+    fn stores_blocked_item() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
         let path = PathBuf::from("test.txt");
-        let exp_date = chrono::Utc::now();
-        let items_inside = None;
+        let expires_at = chrono::Utc::now();
+        let children = None;
 
-        let item = Item {
+        let item = ScheduledItem {
             path: path.clone(),
-            exp_date,
-            items_inside: items_inside.clone(),
+            expires_at,
+            children: children.clone(),
         };
 
-        let matched = Match {
+        let reference = ReferenceMatch {
             path: path.clone(),
-            line_num: 5,
+            line_number: 5,
             text: String::from("lol xd"),
         };
 
-        let failed = Failed {
+        let failed = BlockedItem {
             item: item.clone(),
-            num_matches: 1,
-            matches: vec![matched.clone()],
+            matches: vec![reference.clone()],
         };
 
-        db.insert_blocked_items_into_db(std::slice::from_ref(&failed))
-            .unwrap();
+        db.upsert_blocked(std::slice::from_ref(&failed)).unwrap();
 
-        let items = db.list_blocked_items().unwrap();
+        let items = db.list_blocked().unwrap();
 
         assert_eq!(items.len(), 1);
         assert_eq!(items[0], failed);
     }
 
     #[test]
-    fn test_deletion() {
+    fn removes_scheduled_item() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
-        let item = Item {
+        db.init().unwrap();
+        let item = ScheduledItem {
             path: PathBuf::from("test.txt"),
-            exp_date: chrono::Utc::now(),
-            items_inside: None,
+            expires_at: chrono::Utc::now(),
+            children: None,
         };
 
-        db.insert_items_into_db(&[item]).unwrap();
-        assert_eq!(db.list_scheduled_items().unwrap().len(), 1);
-        db.remove_item(Path::new("test.txt")).unwrap();
+        db.upsert_scheduled(&[item]).unwrap();
+        assert_eq!(db.list_scheduled().unwrap().len(), 1);
+        db.remove_scheduled(Path::new("test.txt")).unwrap();
 
-        let items_db = db.list_scheduled_items().unwrap();
+        let stored_items = db.list_scheduled().unwrap();
 
-        assert_eq!(items_db.len(), 0);
+        assert_eq!(stored_items.len(), 0);
     }
 
     #[test]
-    fn test_blocked_deletion() {
+    fn removes_blocked_item() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
 
         let path = PathBuf::from("test.txt");
-        let exp_date = chrono::Utc::now();
-        let items_inside = None;
+        let expires_at = chrono::Utc::now();
+        let children = None;
 
-        let item = Item {
+        let item = ScheduledItem {
             path: path.clone(),
-            exp_date,
-            items_inside: items_inside.clone(),
+            expires_at,
+            children: children.clone(),
         };
 
-        let matched = Match {
+        let reference = ReferenceMatch {
             path: path.clone(),
-            line_num: 5,
+            line_number: 5,
             text: String::from("lol xd"),
         };
 
-        let failed = Failed {
+        let failed = BlockedItem {
             item: item.clone(),
-            num_matches: 1,
-            matches: vec![matched.clone()],
+            matches: vec![reference.clone()],
         };
 
-        db.insert_blocked_items_into_db(std::slice::from_ref(&failed))
-            .unwrap();
+        db.upsert_blocked(std::slice::from_ref(&failed)).unwrap();
 
-        let items = db.list_blocked_items().unwrap();
+        let items = db.list_blocked().unwrap();
 
         assert_eq!(1, items.len());
 
-        db.remove_blocked_item(Path::new("test.txt")).unwrap();
-        assert_eq!(0, db.list_blocked_items().unwrap().len());
+        db.remove_blocked(Path::new("test.txt")).unwrap();
+        assert_eq!(0, db.list_blocked().unwrap().len());
     }
 
     #[test]
-    fn test_json_ser_des() {
+    fn preserves_scheduled_children() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
         let paths = vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")];
 
-        let item = Item {
+        let item = ScheduledItem {
             path: PathBuf::from("folder"),
-            exp_date: chrono::Utc::now(),
-            items_inside: Some(paths.clone()),
+            expires_at: chrono::Utc::now(),
+            children: Some(paths.clone()),
         };
 
-        db.insert_items_into_db(&[item]).unwrap();
+        db.upsert_scheduled(&[item]).unwrap();
 
-        let items = db.list_scheduled_items().unwrap();
+        let items = db.list_scheduled().unwrap();
 
-        assert_eq!(items[0].items_inside, Some(paths));
+        assert_eq!(items[0].children, Some(paths));
     }
 
     #[test]
-    fn test_blocked_json_ser_des() {
+    fn preserves_blocked_children_and_matches() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
         let paths = vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")];
-        let item = Item {
+        let item = ScheduledItem {
             path: PathBuf::from("folder"),
-            exp_date: chrono::Utc::now(),
-            items_inside: Some(paths.clone()),
+            expires_at: chrono::Utc::now(),
+            children: Some(paths.clone()),
         };
 
-        let matched = Match {
+        let reference = ReferenceMatch {
             path: PathBuf::from("folder"),
-            line_num: 1,
+            line_number: 1,
             text: String::from("lol xd"),
         };
 
-        let failed = Failed {
+        let failed = BlockedItem {
             item,
-            num_matches: 1,
-            matches: vec![matched.clone()],
+            matches: vec![reference.clone()],
         };
 
-        db.insert_blocked_items_into_db(&[failed]).unwrap();
+        db.upsert_blocked(&[failed]).unwrap();
 
-        let items = db.list_blocked_items().unwrap();
+        let items = db.list_blocked().unwrap();
 
-        assert_eq!(items[0].item.items_inside, Some(paths));
-        assert_eq!(items[0].matches[0], matched);
+        assert_eq!(items[0].item.children, Some(paths));
+        assert_eq!(items[0].matches[0], reference);
     }
 
     #[test]
-    fn test_update() {
+    fn updates_scheduled_item() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
-        let past = chrono::Utc::now();
-        let item = Item {
+        db.init().unwrap();
+        let original_date = chrono::Utc::now();
+        let item = ScheduledItem {
             path: PathBuf::from("test.txt"),
-            exp_date: past,
-            items_inside: None,
+            expires_at: original_date,
+            children: None,
         };
 
-        db.insert_items_into_db(&[item]).unwrap();
+        db.upsert_scheduled(&[item]).unwrap();
 
-        let items = db.list_scheduled_items().unwrap();
+        let items = db.list_scheduled().unwrap();
 
-        assert_eq!(items[0].exp_date, past);
+        assert_eq!(items[0].expires_at, original_date);
 
-        let future = chrono::Utc::now();
+        let updated_date = chrono::Utc::now();
 
-        let item = Item {
+        let item = ScheduledItem {
             path: PathBuf::from("test.txt"),
-            exp_date: future,
-            items_inside: None,
+            expires_at: updated_date,
+            children: None,
         };
 
-        db.insert_items_into_db(&[item]).unwrap();
-        let items = db.list_scheduled_items().unwrap();
+        db.upsert_scheduled(&[item]).unwrap();
+        let items = db.list_scheduled().unwrap();
 
-        assert_eq!(items[0].exp_date, future);
+        assert_eq!(items[0].expires_at, updated_date);
     }
 
     #[test]
-    fn test_blocked_update() {
+    fn updates_blocked_item() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
         let paths = vec![PathBuf::from("a.txt"), PathBuf::from("b.txt")];
-        let past = chrono::Utc::now();
-        let item = Item {
+        let original_date = chrono::Utc::now();
+        let item = ScheduledItem {
             path: PathBuf::from("folder"),
-            exp_date: past,
-            items_inside: Some(paths.clone()),
+            expires_at: original_date,
+            children: Some(paths.clone()),
         };
 
-        let matched = Match {
+        let reference = ReferenceMatch {
             path: PathBuf::from("folder"),
-            line_num: 1,
+            line_number: 1,
             text: String::from("lol xd"),
         };
 
-        let failed = Failed {
+        let failed = BlockedItem {
             item,
-            num_matches: 1,
-            matches: vec![matched],
+            matches: vec![reference],
         };
 
-        db.insert_blocked_items_into_db(&[failed]).unwrap();
+        db.upsert_blocked(&[failed]).unwrap();
 
-        let items = db.list_blocked_items().unwrap();
+        let items = db.list_blocked().unwrap();
 
-        assert_eq!(items[0].item.exp_date, past);
+        assert_eq!(items[0].item.expires_at, original_date);
 
-        let future = chrono::Utc::now();
+        let updated_date = chrono::Utc::now();
 
-        let item = Item {
+        let item = ScheduledItem {
             path: PathBuf::from("folder"),
-            exp_date: future,
-            items_inside: Some(paths.clone()),
+            expires_at: updated_date,
+            children: Some(paths.clone()),
         };
 
-        let matched = Match {
+        let reference = ReferenceMatch {
             path: PathBuf::from("folder"),
-            line_num: 1,
+            line_number: 1,
             text: String::from("lol xd"),
         };
 
-        let failed = Failed {
+        let failed = BlockedItem {
             item,
-            num_matches: 1,
-            matches: vec![matched],
+            matches: vec![reference],
         };
 
-        db.insert_blocked_items_into_db(&[failed]).unwrap();
+        db.upsert_blocked(&[failed]).unwrap();
 
-        let items = db.list_blocked_items().unwrap();
+        let items = db.list_blocked().unwrap();
 
-        assert_eq!(items[0].item.exp_date, future);
+        assert_eq!(items[0].item.expires_at, updated_date);
     }
 
     #[test]
-    fn test_tr_insertion() {
+    fn stores_multiple_scheduled_items() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
         let items = vec![
-            Item {
+            ScheduledItem {
                 path: PathBuf::from("test1.txt"),
-                exp_date: chrono::Utc::now(),
-                items_inside: None,
+                expires_at: chrono::Utc::now(),
+                children: None,
             },
-            Item {
+            ScheduledItem {
                 path: PathBuf::from("test2.txt"),
-                exp_date: chrono::Utc::now(),
-                items_inside: None,
+                expires_at: chrono::Utc::now(),
+                children: None,
             },
         ];
 
-        db.insert_items_into_db(&items).unwrap();
+        db.upsert_scheduled(&items).unwrap();
 
-        let items_db = db.list_scheduled_items().unwrap();
+        let stored_items = db.list_scheduled().unwrap();
 
-        assert_eq!(items_db.len(), items.len());
-        assert_eq!(items, items_db);
+        assert_eq!(stored_items.len(), items.len());
+        assert_eq!(items, stored_items);
     }
 
     #[test]
-    fn test_blocked_tr_insertion() {
+    fn stores_multiple_blocked_items() {
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
         let failed = vec![
-            Failed {
-                item: Item {
+            BlockedItem {
+                item: ScheduledItem {
                     path: PathBuf::from("a.txt"),
-                    exp_date: chrono::Utc::now(),
-                    items_inside: None,
+                    expires_at: chrono::Utc::now(),
+                    children: None,
                 },
-                num_matches: 1,
-                matches: vec![Match {
+                matches: vec![ReferenceMatch {
                     path: PathBuf::from("lol.txt"),
-                    line_num: 12,
+                    line_number: 12,
                     text: String::from("lol xd"),
                 }],
             },
-            Failed {
-                item: Item {
+            BlockedItem {
+                item: ScheduledItem {
                     path: PathBuf::from("b.txt"),
-                    exp_date: chrono::Utc::now(),
-                    items_inside: None,
+                    expires_at: chrono::Utc::now(),
+                    children: None,
                 },
-                num_matches: 1,
-                matches: vec![Match {
+                matches: vec![ReferenceMatch {
                     path: PathBuf::from("looool.txt"),
-                    line_num: 142,
+                    line_number: 142,
                     text: String::from("lol xd"),
                 }],
             },
         ];
 
-        db.insert_blocked_items_into_db(&failed).unwrap();
+        db.upsert_blocked(&failed).unwrap();
 
-        let items_db = db.list_blocked_items().unwrap();
+        let stored_items = db.list_blocked().unwrap();
 
-        assert_eq!(items_db.len(), failed.len());
-        assert_eq!(failed, items_db);
+        assert_eq!(stored_items.len(), failed.len());
+        assert_eq!(failed, stored_items);
     }
 
     #[test]
-    fn test_getting_blocked() {
+    fn returns_only_expired_items() {
         use chrono::{TimeDelta, Utc};
 
         let mut db = Database::new(Path::new(":memory:")).unwrap();
-        db.init_db().unwrap();
+        db.init().unwrap();
         let now = Utc::now();
-        let item = Item {
+        let item = ScheduledItem {
             path: PathBuf::from("test.txt"),
-            exp_date: now + TimeDelta::days(1),
-            items_inside: None,
+            expires_at: now + TimeDelta::days(1),
+            children: None,
         };
-        let exp_item = Item {
+        let expired_item = ScheduledItem {
             path: PathBuf::from("exp.txt"),
-            exp_date: now - TimeDelta::days(67),
-            items_inside: None,
+            expires_at: now - TimeDelta::days(67),
+            children: None,
         };
-        db.insert_items_into_db(&[item, exp_item]).unwrap();
-        let total_items = db.list_scheduled_items().unwrap();
-        let exp_items = db.get_expired().unwrap();
-        assert_eq!(total_items.len(), 2);
-        assert_eq!(exp_items.len(), 1);
-        assert_eq!(exp_items[0].path, Path::new("exp.txt"));
+        db.upsert_scheduled(&[item, expired_item]).unwrap();
+        let scheduled_items = db.list_scheduled().unwrap();
+        let expired_items = db.list_expired().unwrap();
+        assert_eq!(scheduled_items.len(), 2);
+        assert_eq!(expired_items.len(), 1);
+        assert_eq!(expired_items[0].path, Path::new("exp.txt"));
     }
 }

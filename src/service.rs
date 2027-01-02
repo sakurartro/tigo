@@ -12,8 +12,8 @@ pub(crate) struct ServiceArgs {
     setup: bool,
 }
 
-fn setup_daemon() -> Result<()> {
-    let service = "[Unit]
+fn install_service() -> Result<()> {
+    let unit_contents = "[Unit]
 Description=Tigo background checker
 
 [Service]
@@ -31,21 +31,21 @@ WantedBy=default.target
         .with_context(|| format!("Failed to create directory {}", service_dir.display()))?;
 
     let service_path = service_dir.join("tigo-checker.service");
-    fs::write(&service_path, service)
+    fs::write(&service_path, unit_contents)
         .with_context(|| format!("Failed to create {}", service_path.display()))?;
 
-    let status = Command::new("systemctl")
+    let reload_status = Command::new("systemctl")
         .arg("--user")
         .arg("daemon-reload")
         .stdout(Stdio::null())
         .status()
         .context("Failed to run systemctl --user daemon-reload")?;
     anyhow::ensure!(
-        status.success(),
-        "systemctl --user daemon-reload failed: {status}"
+        reload_status.success(),
+        "systemctl --user daemon-reload failed: {reload_status}"
     );
 
-    let status = Command::new("systemctl")
+    let enable_status = Command::new("systemctl")
         .arg("--user")
         .arg("enable")
         .arg("--now")
@@ -54,8 +54,8 @@ WantedBy=default.target
         .status()
         .context("Failed to run systemctl --user enable --now")?;
     anyhow::ensure!(
-        status.success(),
-        "systemctl --user enable --now failed: {status}"
+        enable_status.success(),
+        "systemctl --user enable --now failed: {enable_status}"
     );
     Ok(())
 }
@@ -63,7 +63,7 @@ WantedBy=default.target
 pub(crate) fn run(args: ServiceArgs) -> Result<()> {
     let ServiceArgs { setup } = args;
     if setup {
-        setup_daemon()?;
+        install_service()?;
     }
     Ok(())
 }

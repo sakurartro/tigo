@@ -29,16 +29,16 @@ fn resolve_tilde(path: &Path) -> Result<PathBuf> {
 }
 
 pub(crate) fn load_config(path: Option<&Path>) -> Result<Settings> {
-    let mut cfg: Settings = if let Some(path) = path {
+    let mut config: Settings = if let Some(path) = path {
         confy::load_path(path)?
     } else {
         confy::load("tigo", "settings")?
     };
 
-    if let SearchRoot::Directory { path } = &mut cfg.search {
+    if let SearchRoot::Directory { path } = &mut config.search {
         *path = resolve_tilde(path)?;
     }
-    Ok(cfg)
+    Ok(config)
 }
 
 #[cfg(test)]
@@ -47,44 +47,44 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn test_config_creatation_path() -> Result<()> {
+    fn creates_missing_config_file() -> Result<()> {
         let temp = tempdir().unwrap();
-        let cfg_path = temp.path().join("settings.toml");
-        load_config(Some(&cfg_path))?;
-        assert!(cfg_path.exists());
+        let config_path = temp.path().join("settings.toml");
+        load_config(Some(&config_path))?;
+        assert!(config_path.exists());
         Ok(())
     }
 
     #[test]
-    fn test_update() -> Result<()> {
+    fn persists_search_root_changes() -> Result<()> {
         let temp = tempdir().unwrap();
-        let cfg_path = temp.path().join("settings.toml");
-        let mut cfg = load_config(Some(&cfg_path))?;
-        cfg.search = SearchRoot::Git;
-        confy::store_path(&cfg_path, &cfg)?;
-        let loaded = load_config(Some(&cfg_path))?;
+        let config_path = temp.path().join("settings.toml");
+        let mut config = load_config(Some(&config_path))?;
+        config.search = SearchRoot::Git;
+        confy::store_path(&config_path, &config)?;
+        let loaded = load_config(Some(&config_path))?;
         assert_eq!(loaded.search, SearchRoot::Git);
-        cfg.search = SearchRoot::Parent;
-        confy::store_path(&cfg_path, &cfg)?;
-        let loaded = load_config(Some(&cfg_path))?;
+        config.search = SearchRoot::Parent;
+        confy::store_path(&config_path, &config)?;
+        let loaded = load_config(Some(&config_path))?;
         assert_eq!(loaded.search, SearchRoot::Parent);
         Ok(())
     }
 
     #[test]
-    fn test_path_resolve() -> Result<()> {
+    fn expands_home_directory() -> Result<()> {
         let temp = tempdir()?;
-        let cfg_path = temp.path().join("settings.toml");
-        let cfg = Settings {
+        let config_path = temp.path().join("settings.toml");
+        let config = Settings {
             search: SearchRoot::Directory {
                 path: PathBuf::from("~"),
             },
         };
-        confy::store_path(&cfg_path, &cfg)?;
+        confy::store_path(&config_path, &config)?;
 
         let home = std::env::var_os("HOME").context("HOME is not set")?;
         assert_eq!(
-            load_config(Some(&cfg_path))?.search,
+            load_config(Some(&config_path))?.search,
             SearchRoot::Directory {
                 path: std::path::absolute(PathBuf::from(home))?,
             }
@@ -93,27 +93,27 @@ mod tests {
     }
 
     #[test]
-    fn test_unknown_field() -> Result<()> {
+    fn rejects_unknown_section() -> Result<()> {
         let temp = tempdir()?;
-        let cfg_path = temp.path().join("settings.toml");
-        std::fs::write(&cfg_path, "[serach]\nroot = git\n")?;
-        assert!(load_config(Some(&cfg_path)).is_err());
+        let config_path = temp.path().join("settings.toml");
+        std::fs::write(&config_path, "[serach]\nroot = git\n")?;
+        assert!(load_config(Some(&config_path)).is_err());
         Ok(())
     }
     #[test]
-    fn test_unknown_key() -> Result<()> {
+    fn rejects_unknown_key() -> Result<()> {
         let temp = tempdir()?;
-        let cfg_path = temp.path().join("settings.toml");
-        std::fs::write(&cfg_path, "[search]\nrot = git\n")?;
-        assert!(load_config(Some(&cfg_path)).is_err());
+        let config_path = temp.path().join("settings.toml");
+        std::fs::write(&config_path, "[search]\nrot = git\n")?;
+        assert!(load_config(Some(&config_path)).is_err());
         Ok(())
     }
     #[test]
-    fn test_unknown_value() -> Result<()> {
+    fn rejects_unknown_root_value() -> Result<()> {
         let temp = tempdir()?;
-        let cfg_path = temp.path().join("settings.toml");
-        std::fs::write(&cfg_path, "[search]\nroot = divectoru\n")?;
-        assert!(load_config(Some(&cfg_path)).is_err());
+        let config_path = temp.path().join("settings.toml");
+        std::fs::write(&config_path, "[search]\nroot = divectoru\n")?;
+        assert!(load_config(Some(&config_path)).is_err());
         Ok(())
     }
 }
